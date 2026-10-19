@@ -25,6 +25,8 @@
     <property name="build.classes" value="${build.dir}/classes"/>
     <property name="build.test" value="${build.dir}/test-classes"/>
     <property name="build.reports" value="${build.dir}/test-reports"/>
+    <property name="tool.dir" value="tool/src"/>
+    <property name="build.tool" value="${build.dir}/tool-classes"/>
     <property name="lib.dir" value="lib"/>
     <property name="jckit.dir" value="sdks/jc304_kit"/>
 
@@ -36,14 +38,18 @@
     <path id="test.classpath">
         <pathelement location="${build.classes}"/>
         <pathelement location="${build.test}"/>
+        <pathelement location="${build.tool}"/>
         <fileset dir="${lib.dir}" includes="*.jar"/>
         <path refid="javacard.classpath"/>
     </path>
 
-    <!-- Path to ant-javacard task JAR -->
-    <taskdef name="javacard" classname="pro.javacard.ant.JavaCard" classpath="${lib.dir}/ant-javacard.jar"/>
+    <!-- ant-javacard, loaded only by the CAP targets so that the tool builds
+         from a bare JDK without lib/ or sdks/ -->
+    <target name="init-javacard">
+        <taskdef name="javacard" classname="pro.javacard.ant.JavaCard" classpath="${lib.dir}/ant-javacard.jar"/>
+    </target>
 
-    <target name="build" description="Build the PKOC applet CAP file">
+    <target name="build" depends="init-javacard" description="Build the PKOC applet CAP file">
         <mkdir dir="${build.dir}"/>
 
         <javacard jckit="${jckit.dir}">
@@ -59,7 +65,46 @@
         </javacard>
     </target>
 
-    <target name="compile-test" depends="build" description="Compile test classes">
+    <!--
+      LEAF Verified Open Application emulation. Not committed (unlike
+      pkoc.cap): nothing embeds it. AIDs are in the unregistered
+      proprietary range (F0...), "ZBLEAF". LEAF readers never send an ISO
+      SELECT, so install it as the default applet - see README.md.
+    -->
+    <target name="build-leaf" depends="init-javacard" description="Build the LEAF Open Application CAP file">
+        <mkdir dir="${build.dir}"/>
+
+        <javacard jckit="${jckit.dir}">
+            <cap output="${build.dir}/leaf.cap"
+                 sources="${src.dir}"
+                 package="com.zbitsystems.leaf"
+                 aid="F05A424C454146"
+                 version="1.0">
+
+                <applet class="com.zbitsystems.leaf.LeafOpenApplet"
+                        aid="F05A424C45414601"/>
+            </cap>
+        </javacard>
+    </target>
+
+    <!-- The host-side provisioning and reading tool: plain JDK 8, no JavaCard API. -->
+    <target name="compile-tool" description="Compile the LEAF provisioning tool">
+        <mkdir dir="${build.tool}"/>
+        <javac srcdir="${tool.dir}" destdir="${build.tool}"
+               source="1.8" target="1.8" includeantruntime="false">
+            <compilerarg value="-Xlint:all"/>
+        </javac>
+    </target>
+
+    <target name="tool" depends="compile-tool" description="Package leaf-tool.jar">
+        <jar destfile="${build.dir}/leaf-tool.jar" basedir="${build.tool}">
+            <manifest>
+                <attribute name="Main-Class" value="com.zbitsystems.leaf.tool.LeafTool"/>
+            </manifest>
+        </jar>
+    </target>
+
+    <target name="compile-test" depends="build,build-leaf,compile-tool" description="Compile test classes">
         <mkdir dir="${build.classes}"/>
         <mkdir dir="${build.test}"/>
 

@@ -14,17 +14,23 @@ credential in the first place.
 
 Owned by Z-bit Systems. Same author, same conventions, same dual license.
 
-The first (and currently only) standard implemented is **PKOC** — Public
-Key Open Credential, PSIA, ECC P-256, the card's public key *is* the
-credential.
+Two standards are implemented:
+
+- **PKOC** — Public Key Open Credential, PSIA, ECC P-256, the card's
+  public key *is* the credential.
+- **LEAF Verified** — the LEAF Community's asymmetric credential on NXP
+  MIFARE DUOX: P-256 key plus an X.509 certificate signed by the LEAF CA,
+  whose subject serialNumber is the Open ID.
 
 ## Locked architectural decisions
 
 Agreed with the user on 2026-09-01. Do not silently revise them; if a task
 seems to need a change, raise it explicitly with the user first.
 
-1. **Scope is PKOC 1.1 only, for now.** Aliro, PIV/CAK, and the OSDP
-   crypto-auth message family (`osdp_GENAUTH` / `osdp_CRAUTH` /
+1. **Scope is PKOC 1.1 and LEAF Verified.** LEAF Verified was added at
+   the user's request on 2026-10-19 (production cards are coming from
+   Wavelynx), on branch `feature/leaf-verified`. Aliro, PIV/CAK, and the
+   OSDP crypto-auth message family (`osdp_GENAUTH` / `osdp_CRAUTH` /
    transparent-mode `osdp_XWR` / `osdp_XRD`) were considered and
    deliberately deferred. Adding one is a scope decision for the user,
    not a refactor.
@@ -35,12 +41,15 @@ seems to need a change, raise it explicitly with the user first.
    APDU layer are the shared foundation and should not acquire
    PKOC-specific assumptions.
 
-   Note the trust models differ, and that is the real design work when
-   the next standard lands: PKOC needs no PKI (the raw public key *is*
-   the credential), while LEAF Verified and Aliro are certificate-based
-   and require chain validation to a CA. Expect to *extend* the crypto
-   HAL with a certificate-verification primitive rather than reshape it.
-   Do not build that speculatively before the standard is in scope.
+   The trust models differ: PKOC needs no PKI (the raw public key *is*
+   the credential), while LEAF Verified and Aliro are certificate-based.
+   For LEAF this needed **no** HAL change. The library parses a tightly
+   constrained X.509 profile itself (`core` DER reader, `leaf_cert.c`),
+   and both signatures — CA over tbsCertificate, card over the challenge
+   — reduce to the existing `sha256` + `ecdsa_p256_verify`. The
+   certificate's DER signature is converted to raw R||S in the library.
+   Aliro's longer chains may still warrant a HAL primitive. Decide that
+   when Aliro is in scope, not before.
 
    **LEAF has two generations — do not confuse them.** LEAF Universal
    (LEAF 4.0) is symmetric: DESFire EV2/EV3 applications on AES-128, and
@@ -74,12 +83,14 @@ seems to need a change, raise it explicitly with the user first.
 core/include/asymcred/
   asymcred_types.h     # status codes shared by everything
   asymcred_tlv.h       # PKOC-dialect TLV (1-byte tag, 1-byte length)
-  asymcred_apdu.h      # ISO 7816-4 case-4 short APDU build/split
+  asymcred_apdu.h      # ISO 7816-4 short APDU build (case 4, case 2)/split
+  asymcred_der.h       # strict DER reader + ECDSA DER -> raw R||S
   asymcred_crypto.h    # crypto HAL (consumer-supplied)
 
 core/src/shared/
   tlv.c
   apdu.c
+  der.c
 
 pkoc/include/asymcred/
   asymcred_pkoc.h      # transaction state machine + credential derivation
@@ -88,13 +99,24 @@ pkoc/src/
   pkoc.c               # SELECT -> AUTHENTICATE -> verify state machine
   pkoc_credential.c    # 256 / 75 / 64-bit derivation from the X component
 
-tests/
-  support/test_crypto.{c,h}  # real SHA-256 + scriptable ECDSA stub
-  vendor/unity/              # vendored Unity (MIT)
-  test_tlv.c  test_apdu.c  test_pkoc.c  test_pkoc_credential.c
+leaf/include/asymcred/
+  asymcred_leaf.h      # transaction state machine, trust anchors, W40-2
 
-card/                    # the card half: JavaCard applet, Ant, JDK 8.
-                         # Separate toolchain; not in the CMake build.
+leaf/src/
+  leaf.c               # SelectApplication -> ReadData -> verify cert -> ISOInternalAuthenticate
+  leaf_cert.{c,h}      # LEAF X.509 profile (private header)
+  leaf_w40.c           # Open ID -> W40-2
+
+tests/
+  support/test_crypto.{c,h}  # real SHA-256 + scriptable, call-logging ECDSA stub
+  support/leaf_vectors.h     # openssl-generated LEAF cert + signatures
+  vendor/unity/              # vendored Unity (MIT)
+  test_tlv.c  test_apdu.c  test_der.c
+  test_pkoc.c  test_pkoc_credential.c
+  test_leaf.c  test_leaf_cert.c  test_leaf_w40.c
+
+card/                    # the card half: JavaCard applets + LEAF tool, Ant,
+                         # JDK 8. Separate toolchain; not in the CMake build.
 
 docs/spec/               # gitignored; drop spec PDFs/text here
 ```
@@ -105,6 +127,7 @@ docs/spec/               # gitignored; drop spec PDFs/text here
 | ----------------- | --------------------------------------- | ----------------- |
 | `asymcred::core`  | TLV codec, APDU helpers                 | everything        |
 | `asymcred::pkoc`  | PKOC state machine + credential derive  | PKOC readers      |
+| `asymcred::leaf`  | LEAF state machine, cert profile, W40-2 | LEAF readers      |
 
 ## The card side — `card/`
 
@@ -112,6 +135,25 @@ The **PKOC JavaCard applet** (`com.zbitsystems.pkoc.PkocApplet`) lives in
 `card/`, copied from `../Cred-Bench/src/Applet/` on 2026-09-01. It was
 already written and working; this was a relocation, not new development.
 It builds and its 8 jCardSim tests pass from the new location.
+
+The **LEAF Verified emulation** (`com.zbitsystems.leaf.LeafOpenApplet`,
+package AID `F05A424C454146`, applet `F05A424C45414601`) was written here
+on 2026-10-19. Real DUOX personalisation is NDA-only, so the user chose
+JavaCard emulation: the applet answers the LEAF reader APDUs byte for
+byte, generates its key on-card, and is personalised once (GET PUBLIC KEY
+/ PUT CERTIFICATE / LOCK, CLA 80) by `card/tool/` — a JDK-8 program that
+also creates the test root and reads any LEAF card over PC/SC with an
+APDU trace. It must be installed as the **default-selected** applet,
+because LEAF readers never ISO SELECT. Readers that fingerprint DUOX
+(ATS / `GetVersion`) will tell it apart. 33 of the card side's 41
+jCardSim tests are LEAF. `build/leaf.cap` is not committed. Cred-Bench
+has no copy of any of this.
+
+`card/tool/` is Apache-2.0 because it is under `card/`, and it contains a
+complete Java LEAF *reader* (certificate validation plus challenge
+verification). That was flagged to the user, not decided by them; if
+they want reader logic kept under GPL/commercial, the tool moves out of
+`card/`.
 
 Java, Ant, JDK 8 — a completely separate toolchain from the C library.
 See `card/README.md`. Not wired into the CMake build and should not be.
@@ -136,6 +178,10 @@ Three things to know before touching it:
   conflict. Full reasoning in `LICENSE.md`. Do not normalise the headers.
   If code ever moves between the two halves, direction matters:
   Apache-2.0 can be absorbed into GPL-3.0, not the reverse.
+- **`ant test` depends on `build`, so it rewrites `build/pkoc.cap`.**
+  Run it with `-Dbuild.dir=<scratch>`, or `git checkout card/build/pkoc.cap`
+  afterwards. `ant tool` needs only a JDK; ant-javacard is loaded solely
+  by the CAP targets.
 
 ### Still in Cred-Bench
 
@@ -191,6 +237,58 @@ them:
   separately allows 16..65. We send 16.
 - **Signature is raw R||S, 64 bytes**, explicitly "not the ASN.1
   encoding" (flow step 6).
+
+### LEAF Verified
+
+Sources: the LEAF Community onboarding guide
+(github.com/LEAF-Community/leaf-verified-device-onboarding-guide), NXP's
+`nxmw` middleware, Proxmark3, and the DUOX short datasheet
+(`docs/spec/MF3EHx3_SDS-Rev1.1.txt`). Agreement across them is noted.
+
+- **AID `0xF51CD6` goes on the wire LSB first: `D6 1C F5`.**
+  SelectApplication `90 5A 00 00 03 D6 1C F5 00` answers `91 00`. The
+  library also accepts `90 00` everywhere a DESFire OK is expected.
+- **ReadData** `90 AD 00 00 07 02 off(3, LE) len(3, LE) 00`, file 2,
+  plain DER at offset 0. The reader reads an 8-byte header, takes the
+  length from the DER, and fetches the rest in ≤255-byte requests.
+  `91 AF` means more frames; continue with `90 AF 00 00 00` (case 2).
+  That is DESFire application framing, not ISO-DEP chaining, so it
+  is in scope despite the rule below.
+- **ISOInternalAuthenticate `Lc` is `0x16`, not `0x14`.** The guide's
+  prose says `0x14`, but its own reference code sends `len(data)`, which
+  is 22, and so does Proxmark3. The prose is the error. Full command:
+  `00 88 00 00 16 80 00 7C 12 81 10 RndA(16) 00`.
+- **The card signs `F0 F0 ‖ 80 00 ‖ RndB ‖ RndA`** (36 bytes: the
+  OptsA TLV exactly as sent) with ECDSA-P256-SHA256 and returns
+  `7C 54 81 10 RndB 82 40 R‖S`. Verified against an openssl-generated
+  signature in `tests/test_leaf.c`.
+- **The signature TLV must be exactly 64 bytes.** The guide's reference
+  Python tolerates `82 44` by trimming. We reject it (`BAD_LENGTH`)
+  until a real card is seen to send it.
+- **Open ID = subject serialNumber (2.5.4.5)**, PrintableString or
+  UTF8String, 1–12 decimal digits, < 2^38. **W40-2**: bit 0 is even
+  parity over bits 1–19, bits 1–38 the Open ID, bit 39 odd parity over
+  bits 0–38. Guide vectors: 160000000000 → `4A817C8000`, 1 →
+  `0000000002`, 2^38−1 → `FFFFFFFFFE`.
+- **The guide's key is NXP LEAF RootCAvE200** (P-256, pathlen 0), issued
+  by RootCAvE500 (P-521, ecdsa-with-SHA512, self-signed). Verified with
+  openssl against Proxmark3's `client/resources/duox_trust/nxp/` PEMs.
+  It is `asymcred_leaf_anchor_nxp_e200`.
+- **Validity dates are not checked.** Readers have no trusted clock, and
+  test certificates use RFC 5280's 99991231235959Z. Do not add a date
+  check without a clock source in the API.
+
+**Open until a Wavelynx card is read** (`leaf-tool read --trace
+--save-cert` captures what's needed):
+
+1. Is the card certificate signed directly by E200, or is there an
+   intermediate? The library verifies the card certificate against the
+   anchors directly, so an intermediate means `UNTRUSTED`. A community
+   note reports the guide's key failing where the on-card certificate's
+   key worked.
+2. Is file 2 plain DER at offset 0, as assumed, or padded or
+   length-prefixed?
+3. Does any card send the 68-byte (`82 44`) signature form?
 
 ## Coding rules
 
@@ -251,8 +349,12 @@ that opens doors it should not.
   arguments. That proves the state machine's contract — including the
   exact digest handed to verification — but proves no verification maths,
   because the library contains none.
-- 45 tests across 4 suites. The spec's worked example is reproduced byte
-  for byte: both C-APDUs, both R-APDUs, the derived credentials.
+- 122 tests across 8 suites. The spec's worked example is reproduced byte
+  for byte: both C-APDUs, both R-APDUs, the derived credentials. The
+  LEAF certificate and both signatures in `tests/support/leaf_vectors.h`
+  were generated with openssl (commands in its header comment). The
+  ECDSA stub logs each call, so tests assert which key, digest and
+  signature each verification received.
 - When adding a codec or message, add a round-trip test and at least one
   negative test (truncated, wrong length, malformed).
 
@@ -269,7 +371,8 @@ that opens doors it should not.
 - Host-side / OSDP-tunnelled operation (see decision 2).
 - Extended-length APDUs, command chaining, `GET RESPONSE` (`61xx`/`6Cxx`).
   ISO-DEP reassembly belongs in the consumer's PCD driver; this library
-  is handed complete APDUs.
+  is handed complete APDUs. (DESFire `91 AF` additional frames are
+  different: they are application-level and LEAF needs them.)
 - BLE or UWB transports. PKOC 1.1 as implemented here is the NFC card
   specification.
 
@@ -288,6 +391,27 @@ $cmake = "C:\Program Files\Microsoft Visual Studio\2022\Professional\Common7\IDE
 MSBuild skips a rebuild when a restored file keeps an old timestamp —
 touch it (`(Get-Item path).LastWriteTime = Get-Date`) if a change seems
 not to take.
+
+GCC is available through WSL (Ubuntu, GCC 13.3) but CMake is not, so
+compile by hand to check the strict GCC warning set:
+
+```bash
+wsl.exe -e bash -c 'cd /mnt/c/Users/work-tower/Projects/Z-bit/AsymCred &&
+  for f in core/src/shared/*.c pkoc/src/*.c leaf/src/*.c; do
+    gcc -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wconversion \
+        -Wsign-conversion -Wstrict-prototypes -Wmissing-prototypes \
+        -Wpointer-arith -Wcast-align -Wcast-qual \
+        -Icore/include -Ipkoc/include -Ileaf/include -c $f -o /dev/null
+  done'
+```
+
+The card side (JDK 8 and Ant, as in `card/README.md`) without the
+`sdks/` and `lib/` copies:
+
+```bash
+CB=C:/Users/work-tower/Projects/Z-bit/Cred-Bench/src/Applet
+ant -Djckit.dir=$CB/sdks/jc304_kit -Dlib.dir=$CB/lib -Dbuild.dir=<scratch> test
+```
 
 ## When in doubt
 

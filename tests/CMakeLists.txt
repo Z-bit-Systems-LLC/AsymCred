@@ -21,13 +21,20 @@ target_include_directories(asymcred_test_crypto
 function(asymcred_add_test test_name)
     add_executable(${test_name} ${test_name}.c)
     target_link_libraries(${test_name} PRIVATE
-        asymcred_core asymcred_pkoc asymcred_test_crypto unity)
+        asymcred_core asymcred_pkoc asymcred_leaf asymcred_test_crypto unity)
+    # leaf/src for the certificate profile, which is deliberately not
+    # public API (see leaf/src/leaf_cert.h).
     target_include_directories(${test_name} PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR})
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${PROJECT_SOURCE_DIR}/leaf/src)
     add_test(NAME ${test_name} COMMAND ${test_name})
 endfunction()
 
 asymcred_add_test(test_tlv)
 asymcred_add_test(test_apdu)
+asymcred_add_test(test_der)
 asymcred_add_test(test_pkoc)
 asymcred_add_test(test_pkoc_credential)
+asymcred_add_test(test_leaf_cert)
+asymcred_add_test(test_leaf)
+asymcred_add_test(test_leaf_w40)

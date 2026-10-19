@@ -53,6 +53,33 @@ static void test_build_respects_capacity(void)
                             buf, sizeof buf, &written));
 }
 
+static void test_builds_case2_apdu(void)
+{
+    /* DESFire GetAdditionalFrame, as LEAF Verified sends it. */
+    static const uint8_t expect[5] = { 0x90U, 0xAFU, 0x00U, 0x00U, 0x00U };
+    uint8_t buf[8];
+    size_t  written = 0U;
+
+    TEST_ASSERT_EQUAL(ASYMCRED_OK,
+        asymcred_apdu_build_case2(0x90U, 0xAFU, 0x00U, 0x00U, 0x00U,
+                                  buf, sizeof buf, &written));
+    TEST_ASSERT_EQUAL(sizeof expect, written);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expect, buf, sizeof expect);
+}
+
+static void test_build_case2_respects_capacity(void)
+{
+    uint8_t buf[4];
+    size_t  written = 0U;
+
+    TEST_ASSERT_EQUAL(ASYMCRED_ERR_BUFFER_TOO_SMALL,
+        asymcred_apdu_build_case2(0x90U, 0xAFU, 0x00U, 0x00U, 0x00U,
+                                  buf, sizeof buf, &written));
+    TEST_ASSERT_EQUAL(ASYMCRED_ERR_INVALID_ARG,
+        asymcred_apdu_build_case2(0x90U, 0xAFU, 0x00U, 0x00U, 0x00U,
+                                  NULL, 8U, &written));
+}
+
 static void test_splits_body_and_status_word(void)
 {
     static const uint8_t rapdu[6] = {
@@ -106,6 +133,8 @@ int main(void)
     RUN_TEST(test_builds_case4_short_apdu);
     RUN_TEST(test_build_rejects_empty_body);
     RUN_TEST(test_build_respects_capacity);
+    RUN_TEST(test_builds_case2_apdu);
+    RUN_TEST(test_build_case2_respects_capacity);
     RUN_TEST(test_splits_body_and_status_word);
     RUN_TEST(test_splits_status_word_only_response);
     RUN_TEST(test_split_rejects_undersized_response);

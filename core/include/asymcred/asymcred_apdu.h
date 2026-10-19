@@ -12,11 +12,17 @@ extern "C" {
 
 /* ISO 7816-4 short APDU helpers.
  *
- * PKOC uses exactly two commands and both are case 4 short (command data
- * present, response data expected), so this is deliberately narrow: build
- * a case-4 short C-APDU, split an R-APDU into body and status word. No
- * extended length, no chaining, no GET RESPONSE — a PKOC AUTHENTICATE
- * response is 133 bytes and fits a single short R-APDU.
+ * Deliberately narrow: build a case-4 short C-APDU (command data present,
+ * response data expected) or a case-2 one (no command data), and split an
+ * R-APDU into body and status word. No extended length, no ISO chaining,
+ * no GET RESPONSE — every response the supported standards define fits a
+ * single short R-APDU.
+ *
+ * Case 2 exists for exactly one command: the DESFire-family Get
+ * Additional Frame (90 AF 00 00 00) that LEAF Verified uses to continue a
+ * file read the card answered with SW 91AF. That continuation is the
+ * card application's own protocol, which is why it is modelled by the
+ * standard's state machine and not here.
  *
  * A contactless stack that returns 61xx / 6Cxx is doing ISO-DEP framing
  * this layer does not model; handle that in the PCD driver and hand this
@@ -34,15 +40,22 @@ extern "C" {
 
 /* Build a case-4 short C-APDU: CLA INS P1 P2 Lc <data> Le.
  *
- * `data_len` must be 1..255 — PKOC has no case-2 (no command data)
- * exchange, so a zero-length body is rejected as a caller error rather
- * than silently emitting a case-2 APDU with different framing. */
+ * `data_len` must be 1..255. A zero-length body is rejected as a caller
+ * error rather than silently emitting a case-2 APDU with different
+ * framing; ask for case 2 explicitly with asymcred_apdu_build_case2(). */
 asymcred_status_t asymcred_apdu_build(uint8_t cla, uint8_t ins,
                                       uint8_t p1, uint8_t p2,
                                       const uint8_t *data, size_t data_len,
                                       uint8_t le,
                                       uint8_t *buf, size_t cap,
                                       size_t *written);
+
+/* Build a case-2 short C-APDU: CLA INS P1 P2 Le. Always 5 bytes. */
+asymcred_status_t asymcred_apdu_build_case2(uint8_t cla, uint8_t ins,
+                                            uint8_t p1, uint8_t p2,
+                                            uint8_t le,
+                                            uint8_t *buf, size_t cap,
+                                            size_t *written);
 
 /* Split an R-APDU into its body and status word.
  *

@@ -42,8 +42,17 @@ typedef enum asymcred_status {
     ASYMCRED_ERR_BAD_SIGNATURE,
 
     /* Capability errors. */
-    ASYMCRED_ERR_NOT_SUPPORTED     /* recognised but not implemented, or a
+    ASYMCRED_ERR_NOT_SUPPORTED,    /* recognised but not implemented, or a
                                     * required crypto callback is NULL       */
+
+    /* Certificate errors, for the certificate-based standards. A PKOC
+     * transaction never returns these. */
+    ASYMCRED_ERR_BAD_CERT,         /* well-formed DER that breaks the
+                                    * standard's certificate profile         */
+    ASYMCRED_ERR_UNTRUSTED         /* the certificate's signature verified
+                                    * under none of the trust anchors - the
+                                    * card was not issued by a trusted CA.
+                                    * A reader MUST reject the credential.  */
 } asymcred_status_t;
 
 #ifdef __cplusplus

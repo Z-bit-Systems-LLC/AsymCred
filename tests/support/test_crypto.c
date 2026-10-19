@@ -122,12 +122,25 @@ static asymcred_status_t hal_verify(void *user,
                                     const uint8_t digest[ASYMCRED_SHA256_LEN],
                                     const uint8_t sig[ASYMCRED_P256_SIG_LEN])
 {
-    test_crypto_t *st = (test_crypto_t *)user;
+    test_crypto_t      *st   = (test_crypto_t *)user;
+    size_t              n    = st->verify_count;
+    test_verify_call_t *call = &st->calls[(n < TEST_CRYPTO_MAX_CALLS)
+                                              ? n
+                                              : TEST_CRYPTO_MAX_CALLS - 1U];
 
     st->verify_called = true;
     (void)memcpy(st->last_pub, pub, ASYMCRED_P256_PUBKEY_LEN);
     (void)memcpy(st->last_digest, digest, ASYMCRED_SHA256_LEN);
     (void)memcpy(st->last_sig, sig, ASYMCRED_P256_SIG_LEN);
+
+    (void)memcpy(call->pub, pub, ASYMCRED_P256_PUBKEY_LEN);
+    (void)memcpy(call->digest, digest, ASYMCRED_SHA256_LEN);
+    (void)memcpy(call->sig, sig, ASYMCRED_P256_SIG_LEN);
+    st->verify_count = n + 1U;
+
+    if (n < st->verify_script_len) {
+        return st->verify_script[n];
+    }
 
     return st->verify_result;
 }

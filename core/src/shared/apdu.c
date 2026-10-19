@@ -39,6 +39,31 @@ asymcred_status_t asymcred_apdu_build(uint8_t cla, uint8_t ins,
     return ASYMCRED_OK;
 }
 
+asymcred_status_t asymcred_apdu_build_case2(uint8_t cla, uint8_t ins,
+                                            uint8_t p1, uint8_t p2,
+                                            uint8_t le,
+                                            uint8_t *buf, size_t cap,
+                                            size_t *written)
+{
+    if (buf == NULL || written == NULL) {
+        return ASYMCRED_ERR_INVALID_ARG;
+    }
+
+    if (cap < 5U) {
+        return ASYMCRED_ERR_BUFFER_TOO_SMALL;
+    }
+
+    buf[0] = cla;
+    buf[1] = ins;
+    buf[2] = p1;
+    buf[3] = p2;
+    buf[4] = le;
+
+    *written = 5U;
+
+    return ASYMCRED_OK;
+}
+
 asymcred_status_t asymcred_apdu_split(const uint8_t *rapdu, size_t len,
                                       const uint8_t **body, size_t *body_len,
                                       uint16_t *sw)
