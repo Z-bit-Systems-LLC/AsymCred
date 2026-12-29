@@ -2,11 +2,13 @@
 # Copyright (C) 2026 Z-bit Systems, LLC
 
 # asymcred::core - transport-agnostic primitives shared by every
-# credential standard: the PKOC-dialect TLV codec and ISO 7816-4 short
-# APDU helpers. Carries no standard-specific logic.
+# credential standard: the one-byte TLV codec, ISO 7816-4 short APDU
+# helpers, and the strict DER reader the certificate-based standards
+# parse with. Carries no standard-specific logic.
 add_library(asymcred_core STATIC
     src/shared/tlv.c
     src/shared/apdu.c
+    src/shared/der.c
 )
 
 target_include_directories(asymcred_core

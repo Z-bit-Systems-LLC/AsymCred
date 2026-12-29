@@ -8,8 +8,8 @@ source file states its own license in an SPDX header.
 
 | Path | Component | License |
 | ---- | --------- | ------- |
-| `card/` | PKOC JavaCard applet — the code that runs **on the card** | Apache-2.0 |
-| everything else (`core/`, `pkoc/`, `tests/`) | The C11 reader library — the code that runs **on the reader** | GPL-3.0-or-later **or** commercial |
+| `card/` | PKOC and LEAF Verified JavaCard applets — the code that runs **on the card** — and the host-side LEAF provisioning tool (`card/tool/`) | Apache-2.0 |
+| everything else (`core/`, `pkoc/`, `leaf/`, `tests/`) | The C11 reader library — the code that runs **on the reader** | GPL-3.0-or-later **or** commercial |
 
 The split is deliberate, not an accident of history. The rationale is in
 [Why the split works](#why-the-split-works) below.
@@ -18,7 +18,7 @@ The split is deliberate, not an accident of history. The rationale is in
 
 ## The reader library — GPL-3.0-or-later or commercial
 
-`core/`, `pkoc/` and `tests/` are offered under a **dual-license** model.
+`core/`, `pkoc/`, `leaf/` and `tests/` are offered under a **dual-license** model.
 You may use them under either, at your choice:
 
 ### Option 1 — GNU General Public License v3.0 or later
@@ -56,11 +56,17 @@ tree remains available under the GPL.
 [card/LICENSE-APACHE-2.0.txt](card/LICENSE-APACHE-2.0.txt); those files
 carry the SPDX identifier `Apache-2.0`.
 
-Apache-2.0 is permissive: you may load this applet onto cards, modify it,
-and ship it in a proprietary product without releasing your source and
-**without needing a commercial license from us**. That is intentional.
-PKOC is an open credential standard, and a card applet that anyone can
-adopt without a licensing conversation is the point.
+Apache-2.0 is permissive: you may load these applets onto cards, modify
+them, and ship them in a proprietary product without releasing your
+source and **without needing a commercial license from us**. That is
+intentional. PKOC and LEAF Verified are open credential standards, and
+card applets that anyone can adopt without a licensing conversation are
+the point.
+
+`card/tool/` — the Java program that creates a test root, provisions
+emulated LEAF cards and reads LEAF cards back over PC/SC — is under the
+same Apache-2.0 terms. It is a separate implementation in a separate
+language that shares no code with the C library.
 
 Note that Apache-2.0 includes an express patent grant and a
 patent-retaliation clause, which the GPL-3.0 side expresses differently.
@@ -81,8 +87,8 @@ into one work**:
   of the other — no shared binary, no shared address space, no shared
   process. `card/` is deliberately outside the CMake build.
 - They communicate **at arm's length over a documented wire protocol** —
-  ISO 7816-4 APDUs over NFC, defined by the PSIA PKOC specification, not
-  by either implementation.
+  ISO 7816-4 APDUs over NFC, defined by the PSIA PKOC specification and
+  the LEAF Verified onboarding guide, not by either implementation.
 
 That is the textbook case of two separate programs, not one derivative
 work. The GPL's reciprocal obligations attach to a combined work; no

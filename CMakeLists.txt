@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.16)
 
 project(asymcred
     VERSION 0.1.0
-    DESCRIPTION "Portable C11 asymmetric credential library (PKOC) for OSDP readers"
+    DESCRIPTION "Portable C11 asymmetric credential library (PKOC, LEAF Verified) for OSDP readers"
     LANGUAGES C
 )
 
@@ -68,6 +68,7 @@ endif()
 
 add_subdirectory(core)
 add_subdirectory(pkoc)
+add_subdirectory(leaf)
 
 if(ASYMCRED_BUILD_TESTS)
     enable_testing()

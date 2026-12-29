@@ -1,10 +1,11 @@
 # AsymCred
 
-Embedded C11 library implementing open asymmetric credential standards for access control readers, starting with PKOC.
+Embedded C11 library implementing open asymmetric credential standards for access control readers: PKOC and LEAF Verified.
 
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later%20%7C%20Commercial-blue.svg)](LICENSE.md)
 [![Standard](https://img.shields.io/badge/C-C11%20freestanding-blue.svg)](#supported-platforms)
 [![Spec](https://img.shields.io/badge/PKOC-1.1%20(PSIA)-green.svg)](https://psialliance.org/)
+[![Spec](https://img.shields.io/badge/LEAF-Verified-green.svg)](https://github.com/LEAF-Community/leaf-verified-device-onboarding-guide)
 
 ## Overview
 
@@ -25,6 +26,9 @@ a credential to the panel; AsymCred is what produces one.
 - **PKOC 1.1 complete, reader side** — SELECT, protocol-version
   negotiation, AUTHENTICATE, signature verification, credential
   derivation.
+- **LEAF Verified, reader side** — the MIFARE DUOX Open Application:
+  certificate read, X.509 validation against configured trust anchors,
+  challenge-response authentication, Open ID and W40-2 output.
 - **No I/O, no allocation, no OS.** Freestanding C11. All buffers
   caller-owned, every function reentrant. Nothing here calls `malloc`,
   touches a global, or blocks.
@@ -35,7 +39,8 @@ a credential to the panel; AsymCred is what produces one.
   wire yourself, feed the response back — equally usable from an
   interrupt-driven NFC stack or a blocking PC/SC one.
 - **Both ends of the protocol.** [`card/`](card/) holds the JavaCard
-  applet that runs on the card itself.
+  applets that run on the card itself — PKOC, and a LEAF Verified
+  emulation with a tool that provisions test cards under your own root.
 
 **Standards context**
 
@@ -44,6 +49,13 @@ PKOC — Public Key Open Credential — is published by the
 Alliance). This implementation follows the *PKOC NFC Card Specification
 v1.1* (Rev0, 12/1/2023), using ECC P-256 over ISO 14443-A. The spec's own
 worked example is reproduced byte for byte in the test suite.
+
+LEAF Verified is the asymmetric generation of the LEAF Community
+credential, carried on NXP MIFARE DUOX cards. This implementation follows
+the community's
+[Verified Device Onboarding Guide](https://github.com/LEAF-Community/leaf-verified-device-onboarding-guide):
+the card holds a P-256 key and an X.509 certificate signed by the LEAF CA,
+whose subject serialNumber is the cardholder's Open ID.
 
 ## Supported Platforms
 
@@ -56,10 +68,10 @@ worked example is reproduced byte for byte in the test suite.
 | Toolchains | GCC, Clang, MSVC, ARM GCC, RISC-V GCC, xtensa-esp32 |
 | Build | CMake 3.16+ |
 
-Verified on MSVC 19.37 (x64). The library is written to the strict GCC
-warning set the build declares (`-Wconversion`, `-Wsign-conversion`,
-`-Wcast-qual` and friends), but see [Testing &
-Development](#testing--development) for what has actually been exercised.
+Verified on MSVC 19.37 (x64, `/W4`) and GCC 13.3 (x86-64 Linux, with the
+strict warning set the build declares — `-Wconversion`,
+`-Wsign-conversion`, `-Wcast-qual` and friends — producing no warnings).
+See [Testing & Development](#testing--development) for exactly how.
 
 ## Installation
 
@@ -76,7 +88,8 @@ FetchContent_MakeAvailable(asymcred)
 target_link_libraries(my_reader PRIVATE asymcred::pkoc)
 ```
 
-`asymcred::pkoc` pulls in `asymcred::core` transitively.
+`asymcred::pkoc` pulls in `asymcred::core` transitively, as does
+`asymcred::leaf` for LEAF Verified. Link either or both.
 
 ### Subdirectory
 
@@ -223,6 +236,47 @@ default:
     break;
 }
 ```
+
+### Reading a LEAF Verified card
+
+LEAF cards prove themselves with a certificate, so the reader is
+configured with the roots it trusts rather than with enrolled keys:
+
+```c
+#include "asymcred/asymcred_leaf.h"
+
+static uint8_t cert_buf[ASYMCRED_LEAF_CERT_BUF_LEN];
+
+asymcred_leaf_config_t cfg = {
+    .trust_anchors      = &asymcred_leaf_anchor_nxp_e200,
+    .trust_anchor_count = 1,
+    .cert_buf           = cert_buf,
+    .cert_cap           = sizeof cert_buf,
+};
+asymcred_leaf_t        leaf;
+asymcred_leaf_result_t result;
+
+asymcred_leaf_begin(&leaf, &cfg, &crypto);
+
+if (asymcred_leaf_run(&leaf, transceive, &pcd, &result) == ASYMCRED_OK) {
+    uint8_t w40[ASYMCRED_LEAF_W40_LEN];
+    size_t  len, bits;
+
+    asymcred_leaf_w40(result.open_id, w40, sizeof w40, &len, &bits);
+    /* 40 bits: even parity, 38-bit Open ID, odd parity */
+}
+```
+
+A successful return means the certificate verified under one of the
+anchors (`result.anchor_index` says which) **and** the card signed a fresh
+challenge with the certified key. `ASYMCRED_ERR_UNTRUSTED` means the
+certificate verified under none of them; the card is never asked to
+authenticate in that case.
+
+`asymcred_leaf_anchor_nxp_e200` is the key the onboarding guide publishes
+— NXP LEAF RootCAvE200, itself issued by the P-521 NXP LEAF RootCAvE500.
+List several anchors to accept both production cards and test cards
+issued under your own root (see [`card/README.md`](card/README.md)).
 
 ### Matching the panel's credential width
 
@@ -399,7 +453,9 @@ application will actually branch on:
 | `ASYMCRED_OK` | Success | Proceed |
 | `ASYMCRED_ERR_NO_APPLET` | SELECT refused — not a PKOC card | Try another credential type |
 | `ASYMCRED_ERR_BAD_SIGNATURE` | Card's proof did not verify | Deny; consider alarming |
-| `ASYMCRED_ERR_CARD_STATUS` | Card returned a non-9000 status word | Inspect `asymcred_pkoc_card_sw()` |
+| `ASYMCRED_ERR_UNTRUSTED` | LEAF: certificate verifies under no trust anchor | Deny; foreign or forged issuer |
+| `ASYMCRED_ERR_BAD_CERT` | LEAF: certificate breaks the profile (algorithm, curve, Open ID) | Malformed or non-conforming card |
+| `ASYMCRED_ERR_CARD_STATUS` | Card returned an error status word | Inspect `asymcred_pkoc_card_sw()` / `asymcred_leaf_card_sw()` |
 | `ASYMCRED_ERR_VERSION` | No protocol version in common | Log; card is too new or too old |
 | `ASYMCRED_ERR_MISSING_TLV` | A required field was absent | Malformed or non-conforming card |
 | `ASYMCRED_ERR_BAD_TLV` / `_BAD_LENGTH` | Malformed response | Malformed or non-conforming card |
@@ -436,10 +492,12 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-45 tests across 4 suites ([Unity](https://github.com/ThrowTheSwitch/Unity),
+122 tests across 8 suites ([Unity](https://github.com/ThrowTheSwitch/Unity),
 vendored). The PKOC 1.1 specification's worked example is reproduced byte
 for byte — both C-APDUs, both R-APDUs, and all three derived credential
-widths.
+widths. LEAF Verified is tested against a certificate and signatures
+generated by openssl, which shares no code with this library, and against
+the three W40-2 vectors in the onboarding guide.
 
 Two limitations worth stating plainly:
 
@@ -454,9 +512,14 @@ Two limitations worth stating plainly:
   the GCC toolchains that exercise the strict warning set, the
   sanitizers, and the ARM build all run in the pipeline rather than on
   the author's workstation.
+- **LEAF Verified has not met a production card yet.** The protocol is
+  corroborated by the onboarding guide, NXP's middleware and Proxmark3,
+  and runs end to end against the emulation applet. The details only a
+  real MIFARE DUOX settles — chain depth under RootCAvE200, the exact
+  file layout — are recorded as open in [`CLAUDE.md`](CLAUDE.md).
 
-The card-side applet has its own toolchain and its own 8 jCardSim tests —
-see [`card/README.md`](card/README.md).
+The card side has its own toolchain and its own 41 jCardSim tests — see
+[`card/README.md`](card/README.md).
 
 ### Continuous integration
 
@@ -493,8 +556,9 @@ and does not tell you.
 
 ## Documentation
 
-- [`card/README.md`](card/README.md) — the JavaCard applet: build,
-  jCardSim tests, loading onto physical cards
+- [`card/README.md`](card/README.md) — the JavaCard applets and the LEAF
+  provisioning tool: build, jCardSim tests, loading and provisioning
+  physical cards
 - [`docs/RELEASING.md`](docs/RELEASING.md) — what CI checks, how to cut a
   release, and where the version lives
 - [`CLAUDE.md`](CLAUDE.md) — architectural decisions, coding rules, and
@@ -515,7 +579,7 @@ foundation.
 | Standard | Cryptography | Trust model | Status |
 |---|---|---|---|
 | **PKOC 1.1** (PSIA) | ECC P-256 | Raw public key is the credential, registered at enrolment | **Implemented** — reader and card |
-| **LEAF Verified** (LEAF Community) | ECC P-256 | Certificate signed by the LEAF CA, provisioned at the wafer; enterprise PKI supported | Planned |
+| **LEAF Verified** (LEAF Community) | ECC P-256 | Certificate signed by the LEAF CA, provisioned at the wafer; enterprise PKI supported | **Implemented** — reader, plus a test-card emulation |
 | **Aliro** (CSA) | ECC P-256 | Certificate chain; NFC + BLE + UWB | Planned |
 
 All three converge on the same curve, which is why one library makes
@@ -523,12 +587,14 @@ sense: the P-256 verification primitive behind
 [`asymcred_crypto_t`](core/include/asymcred/asymcred_crypto.h) is shared,
 as are the TLV codec and the APDU layer.
 
-Where they differ is the **trust model**, and that is the real work ahead.
-PKOC needs no PKI — the public key *is* the credential, and trust comes
-from having enrolled it. LEAF Verified and Aliro are certificate-based, so
-the reader must validate a chain to a certificate authority. That means
-extending the crypto HAL with a certificate-verification primitive rather
-than reshaping what is already there.
+Where they differ is the **trust model**. PKOC needs no PKI — the public
+key *is* the credential, and trust comes from having enrolled it. LEAF
+Verified and Aliro are certificate-based, so the reader must validate a
+certificate against an authority. For LEAF that needed no new HAL
+primitive: the library parses a tightly constrained X.509 profile itself,
+and both signatures — the CA's over the certificate and the card's over
+the challenge — reduce to the existing SHA-256 and P-256 verify
+callbacks. Aliro's longer chains may change that.
 
 Also under consideration for the PKOC line: the OSDP transport binding
 (`pkoc-osdp-acu`), the ECDHE-based PKOC v2 direction, and BLE transport.
@@ -559,10 +625,11 @@ This project uses two licenses, by design:
 | Path | Runs on | License |
 |---|---|---|
 | `card/` | the card | Apache-2.0 |
-| `core/`, `pkoc/`, `tests/` | the reader | GPL-3.0-or-later **or** commercial |
+| `core/`, `pkoc/`, `leaf/`, `tests/` | the reader | GPL-3.0-or-later **or** commercial |
 
-The applet is permissive so anyone can adopt it — PKOC is an open
-standard, and the card side should not require a licensing conversation.
+The applets and the LEAF provisioning tool are permissive so anyone can
+adopt them — these are open standards, and the card side should not
+require a licensing conversation.
 The commercial option applies to the reader library.
 
 The two never link: different devices, no shared binary, communicating

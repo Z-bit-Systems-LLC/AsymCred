@@ -25,9 +25,28 @@
 
 void test_sha256(const uint8_t *msg, size_t len, uint8_t out[32]);
 
+/* Verify calls recorded in order; later calls overwrite the last slot. */
+#define TEST_CRYPTO_MAX_CALLS 4U
+
+typedef struct test_verify_call {
+    uint8_t pub[ASYMCRED_P256_PUBKEY_LEN];
+    uint8_t digest[ASYMCRED_SHA256_LEN];
+    uint8_t sig[ASYMCRED_P256_SIG_LEN];
+} test_verify_call_t;
+
 typedef struct test_crypto {
     /* Verdict test_ecdsa_verify returns. */
     asymcred_status_t verify_result;
+
+    /* Per-call verdicts, overriding verify_result for the first
+     * `verify_script_len` calls. A standard that verifies more than one
+     * signature (a certificate, then the card) scripts each in turn. */
+    asymcred_status_t verify_script[TEST_CRYPTO_MAX_CALLS];
+    size_t            verify_script_len;
+
+    /* Every verify call, in order. */
+    size_t             verify_count;
+    test_verify_call_t calls[TEST_CRYPTO_MAX_CALLS];
 
     /* Arguments captured from the most recent verify call. */
     bool    verify_called;
